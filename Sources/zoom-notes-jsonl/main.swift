@@ -61,9 +61,12 @@ while true {
     let tick = nowEpoch()
     if let window = ZoomNotesReader.findNotesWindow(),
        let contentList = ZoomNotesReader.findContentList(window) {
+        let title = ZoomNotesReader.findNoteTitle(window)
         if lastStatus != "active" {
             setStatus("active")
-            writer.startSession()
+            writer.startSession(title: title)
+        } else {
+            writer.updateTitle(title)
         }
         let lines = ZoomNotesReader.extractLines(contentList)
         for cue in differ.step(lines: lines, now: tick) {
