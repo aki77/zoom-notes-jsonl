@@ -94,7 +94,7 @@ final class CaptionDifferTests: XCTestCase {
     /// スナップショットが縮む（会議切替・パネル再構築）と内部カウンタがリセットされ、
     /// クラッシュせず取り直しになる。
     func testShrinkingSnapshotResetsState() {
-        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4)
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 0)
         var now = 0.0
 
         for i in 1...5 {
@@ -118,6 +118,41 @@ final class CaptionDifferTests: XCTestCase {
         XCTAssertFalse(differ.didResetOnLastStep, "リセットは検知したステップだけで立つ")
         // seq はセッションを通じた連番であり、行インデックスのリセットとは独立して増加し続ける。
         XCTAssertEqual(confirmedAfterShrink.first?.text, "new session")
+    }
+
+    /// 一時的に行が欠けて読めても（最小化から戻した直後など）リセットせず、行が戻れば重複なく続く。
+    func testTransientShrinkDoesNotResetOrDuplicate() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        XCTAssertEqual(differ.step(lines: full, now: 0).count, 4)
+        XCTAssertEqual(differ.step(lines: full, now: 1).map(\.text), ["line4"])
+
+        // 1.5 秒だけ2行しか読めない。
+        XCTAssertTrue(differ.step(lines: Array(full.prefix(2)), now: 2).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+        XCTAssertTrue(differ.step(lines: Array(full.prefix(2)), now: 3.5).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+
+        // 行が戻り、新しい行が1つ増える。既出行は再 emit されない。
+        let grown = full + [line("A", "line5")]
+        XCTAssertTrue(differ.step(lines: grown, now: 4).isEmpty)
+        XCTAssertEqual(differ.step(lines: grown, now: 5).map(\.text), ["line5"])
+        XCTAssertFalse(differ.didResetOnLastStep)
+    }
+
+    /// 縮んだ状態が shrinkConfirmSeconds 続いたら、別の会議としてリセットする。
+    func testPersistentShrinkResetsAfterConfirmSeconds() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let next = [line("B", "b0"), line("B", "b1")]
+        XCTAssertTrue(differ.step(lines: next, now: 2).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+        let afterConfirm = differ.step(lines: next, now: 4)
+        XCTAssertTrue(differ.didResetOnLastStep)
+        XCTAssertEqual(afterConfirm.map(\.text), ["b0"], "末尾以外は確定して emit される")
     }
 
     /// recentWindow を超えて古い行は訂正検知の対象から外れる（クラッシュはしない）。

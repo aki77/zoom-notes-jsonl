@@ -25,8 +25,15 @@ final class JsonlWriter {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd'T'HHmmss"
         formatter.timeZone = TimeZone.current
-        let name = "\(formatter.string(from: now))-transcript.jsonl"
-        let fileURL = outputDir.appendingPathComponent(name)
+        // ファイル名は秒単位なので、同じ秒にセッションを切り替えると名前が重なる。
+        // createFile は既存ファイルを空にするため、重なったら連番を付けて別名にする。
+        let base = formatter.string(from: now)
+        var fileURL = outputDir.appendingPathComponent("\(base)-transcript.jsonl")
+        var suffix = 2
+        while FileManager.default.fileExists(atPath: fileURL.path) {
+            fileURL = outputDir.appendingPathComponent("\(base)-\(suffix)-transcript.jsonl")
+            suffix += 1
+        }
 
         guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
             SafeIO.logErr("ファイル作成に失敗しました: \(fileURL.path)\n")

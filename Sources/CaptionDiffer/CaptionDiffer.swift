@@ -66,9 +66,18 @@ public final class CaptionDiffer {
     /// 0.6 秒では Zoom が書き込み途中の行まで確定して訂正行が多発したため、実会議の記録で試算して決めた値。
     public static let defaultTailDebounceSeconds = 1.5
 
-    public init(tailDebounceSeconds: Double = CaptionDiffer.defaultTailDebounceSeconds, recentWindow: Int = 4) {
+    /// 行数が確定済みより少ない状態がこの秒数続いたら、別の会議に入れ替わったとみなしてリセットする。
+    /// 最小化から戻した直後などは要素ツリーの再構築が途中で、一時的に行が欠けて読めることがあるため、
+    /// 1回の縮みではリセットしない（リセットすると先頭から emit し直して行が重複する）。
+    public static let defaultShrinkConfirmSeconds = 2.0
+    private let shrinkConfirm: Double
+    private var shrinkSince: Double?
+
+    public init(tailDebounceSeconds: Double = CaptionDiffer.defaultTailDebounceSeconds, recentWindow: Int = 4,
+                shrinkConfirmSeconds: Double = CaptionDiffer.defaultShrinkConfirmSeconds) {
         self.debounce = tailDebounceSeconds
         self.recentWindow = recentWindow
+        self.shrinkConfirm = shrinkConfirmSeconds
     }
 
     /// 現在のスナップショットを与え、新たに確定した cue を返す。
@@ -79,14 +88,20 @@ public final class CaptionDiffer {
         // 末尾行の存在を前提にするため、取得自体をガードに統合して不変条件をコンパイラに保証させる。
         guard let tail = lines.last else { return [] }
 
-        // スナップショットが縮んだ（会議切替・パネル再構築など）→ カウンタをリセットして取り直す。
-        // 追記のみのパネルでは通常起きないが、防御的に扱う。
+        // スナップショットが縮んだ（会議切替・パネル再構築など）→ 縮んだ状態が続いたら
+        // カウンタをリセットして取り直す。続いていない間は何も emit せずに待つ。
         if lines.count < emittedCount {
+            let since = shrinkSince ?? now
+            shrinkSince = since
+            if now - since < shrinkConfirm { return [] }
+            shrinkSince = nil
             emittedCount = 0
             lastTailText = ""
             lastTailChangeAt = now
             recentEmitted.removeAll()
             didResetOnLastStep = true
+        } else {
+            shrinkSince = nil
         }
 
         // 末尾行の変化を追跡（デバウンス判定用）。
