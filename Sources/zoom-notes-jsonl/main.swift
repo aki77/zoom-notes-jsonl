@@ -51,25 +51,57 @@ func setStatus(_ s: String) {
 // 自分用メモを最小化するとウィンドウは kAXWindows から消えるが、文字起こしコンテナの要素は
 // 有効なまま更新され続ける（実機で確認）。直近に掴んだコンテナを保持し、ウィンドウが無い間はそれを読む。
 var heldContentList: AXUIElement?
-var readingHeldList = false
+/// 保持中のコンテナを読んでいる理由（ログを状態の変わり目だけに出すため）。nil はウィンドウから読んでいる状態。
+var heldReadingReason: String?
+
+// 最小化から戻した直後などは要素ツリーの再構築が間に合わず、ウィンドウはあるのにコンテナが
+// 一時的に見つからないことがある。その間だけ保持中のコンテナを読み、猶予を過ぎたら閉じた扱いにする。
+let missingContainerGraceSeconds = 3.0
+var containerMissingSince: Double?
+
+func noteHeldReading(_ reason: String?) {
+    guard reason != heldReadingReason else { return }
+    if let reason {
+        SafeIO.logErr("\(reason)。保持中のコンテナから読み取りを続けます\n")
+    } else if heldReadingReason != nil {
+        SafeIO.logErr("ウィンドウのコンテナからの読み取りに戻りました\n")
+    }
+    heldReadingReason = reason
+}
+
+func releaseHeldContentList(_ reason: String) {
+    if heldContentList != nil {
+        SafeIO.logErr("保持中のコンテナを手放します（\(reason)）\n")
+    }
+    heldContentList = nil
+    heldReadingReason = nil
+}
 
 /// 今回読むべき文字起こしコンテナを返す。ウィンドウがあれば探し直し、無ければ保持中の要素を使う。
-func currentContentList() -> AXUIElement? {
+func currentContentList(now: Double) -> AXUIElement? {
     if let window = ZoomNotesReader.findNotesWindow() {
-        // ウィンドウはあるのにコンテナが無い（文字起こし以外の表示など）場合は、従来どおり閉じた扱いにする。
-        heldContentList = ZoomNotesReader.findContentList(window)
-        readingHeldList = false
-        return heldContentList
-    }
-    guard let held = heldContentList, AX.isValid(held) else {
-        heldContentList = nil
-        readingHeldList = false
+        if let list = ZoomNotesReader.findContentList(window) {
+            heldContentList = list
+            containerMissingSince = nil
+            noteHeldReading(nil)
+            return list
+        }
+        let since = containerMissingSince ?? now
+        containerMissingSince = since
+        if now - since < missingContainerGraceSeconds, let held = heldContentList, AX.isValid(held) {
+            noteHeldReading("ウィンドウはあるがコンテナが見つからないため")
+            return held
+        }
+        // 猶予を過ぎても見つからない（文字起こし以外の表示など）場合は、従来どおり閉じた扱いにする。
+        releaseHeldContentList("ウィンドウにコンテナが見つからない")
         return nil
     }
-    if !readingHeldList {
-        readingHeldList = true
-        SafeIO.logErr("ウィンドウが見つからないため、保持中のコンテナから読み取りを続けます\n")
+    containerMissingSince = nil
+    guard let held = heldContentList, AX.isValid(held) else {
+        releaseHeldContentList("要素が無効になった")
+        return nil
     }
+    noteHeldReading("ウィンドウが見つからないため")
     return held
 }
 
@@ -84,13 +116,21 @@ while true {
     }
 
     let tick = nowEpoch()
-    if let contentList = currentContentList() {
+    if let contentList = currentContentList(now: tick) {
         if lastStatus != "active" {
             setStatus("active")
             writer.startSession()
         }
         let lines = ZoomNotesReader.extractLines(contentList)
-        for cue in differ.step(lines: lines, now: tick) {
+        let cues = differ.step(lines: lines, now: tick)
+        // 行数が減った＝別の会議の文字起こしに入れ替わった。保持中の要素が会議をまたいで有効なまま
+        // 残った場合も、前の会議のファイルへ追記しないようセッションを切り替える。
+        if differ.didResetOnLastStep && writer.cueCount > 0 {
+            SafeIO.logErr("文字起こしの行数が減ったため、新しいセッションとして記録します\n")
+            writer.closeSession()
+            writer.startSession()
+        }
+        for cue in cues {
             writer.append(cue: cue)
             CrashLog.update(lineCount: lines.count, cue: cue, sessionPath: writer.currentPath)
             let tag = cue.revision > 1 ? "[revision \(cue.revision)]" : "[cue]"

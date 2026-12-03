@@ -9,6 +9,9 @@ final class JsonlWriter {
     /// 現在オープン中のセッションファイルパス（未オープン時は nil）。crash.log 用。
     private(set) var currentPath: String?
 
+    /// 現在のセッションで追記した cue の数。空のセッションを切り替えないための判定に使う。
+    private(set) var cueCount = 0
+
     init(outputDir: URL) {
         self.outputDir = outputDir
     }
@@ -35,6 +38,7 @@ final class JsonlWriter {
         }
         fileHandle = handle
         currentPath = fileURL.path
+        cueCount = 0
         SafeIO.logErr("セッション開始: \(fileURL.path)\n")
     }
 
@@ -55,7 +59,9 @@ final class JsonlWriter {
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
               var line = String(data: data, encoding: .utf8) else { return }
         line += "\n"
-        if !SafeIO.write(handle, Data(line.utf8)) {
+        if SafeIO.write(handle, Data(line.utf8)) {
+            cueCount += 1
+        } else {
             // ディスクフル / FD クローズ等で追記に失敗。無限に失敗ログを出さないよう停止する。
             teardown(log: "追記失敗（ディスクフル/FDクローズの可能性）: seq=\(cue.seq)\n")
         }

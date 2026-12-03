@@ -107,12 +107,15 @@ final class CaptionDifferTests: XCTestCase {
 
         // 会議が切り替わり行数が減る。
         now += 1.0
+        XCTAssertFalse(differ.didResetOnLastStep)
         let afterShrink = differ.step(lines: [line("B", "new session")], now: now)
         XCTAssertTrue(afterShrink.isEmpty, "新しい末尾行はまだ確定しない")
+        XCTAssertTrue(differ.didResetOnLastStep, "縮みを検知したことを呼び出し側に伝える")
 
         now += 1.0
         let confirmedAfterShrink = differ.step(lines: [line("B", "new session")], now: now)
         XCTAssertEqual(confirmedAfterShrink.count, 1)
+        XCTAssertFalse(differ.didResetOnLastStep, "リセットは検知したステップだけで立つ")
         // seq はセッションを通じた連番であり、行インデックスのリセットとは独立して増加し続ける。
         XCTAssertEqual(confirmedAfterShrink.first?.text, "new session")
     }

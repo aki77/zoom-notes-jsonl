@@ -55,6 +55,10 @@ public final class CaptionDiffer {
     private var lastTailChangeAt = 0.0      // 末尾行が最後に変化した時刻
     private let debounce: Double
 
+    /// 直前の `step` でスナップショットの縮み（会議切替など）を検知して状態をリセットしたか。
+    /// 呼び出し側はこれを見て出力セッションを切り替える。
+    public private(set) var didResetOnLastStep = false
+
     // 末尾近傍 N 行のみを追跡（emit 順＝行インデックス順、古い行から捨てる）。
     private var recentEmitted: [EmittedRecord] = []
     private let recentWindow: Int
@@ -70,6 +74,7 @@ public final class CaptionDiffer {
     /// 現在のスナップショットを与え、新たに確定した cue を返す。
     /// - Parameter now: 現在の epoch 秒（呼び出し側が渡す）。
     public func step(lines: [CaptionLine], now: Double) -> [Cue] {
+        didResetOnLastStep = false
         // 空スナップショットにはガードのみで意味のある末尾行が存在しない。以降の処理は
         // 末尾行の存在を前提にするため、取得自体をガードに統合して不変条件をコンパイラに保証させる。
         guard let tail = lines.last else { return [] }
@@ -81,6 +86,7 @@ public final class CaptionDiffer {
             lastTailText = ""
             lastTailChangeAt = now
             recentEmitted.removeAll()
+            didResetOnLastStep = true
         }
 
         // 末尾行の変化を追跡（デバウンス判定用）。
