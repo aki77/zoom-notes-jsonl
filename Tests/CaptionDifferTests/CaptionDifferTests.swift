@@ -155,20 +155,43 @@ final class CaptionDifferTests: XCTestCase {
         XCTAssertEqual(afterConfirm.map(\.text), ["b0"], "末尾以外は確定して emit される")
     }
 
-    /// 縮みの間に空のスナップショットが挟まると計測をやり直し、空の間は経過時間に数えない。
-    func testEmptySnapshotRestartsShrinkTimer() {
+    /// 縮みの間に空のスナップショットが挟まると計測を止め、空の間は経過時間に数えない。
+    /// それまでの積算は捨てないので、再び縮みを観測した時間と合わせて 2 秒でリセットする。
+    func testEmptySnapshotPausesShrinkTimer() {
         let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
         let full = (0..<5).map { line("A", "line\($0)") }
         _ = differ.step(lines: full, now: 0)
         _ = differ.step(lines: full, now: 1)
 
         let partial = Array(full.prefix(2))
-        XCTAssertTrue(differ.step(lines: partial, now: 2).isEmpty)
-        XCTAssertTrue(differ.step(lines: [], now: 2.5).isEmpty)
-        XCTAssertTrue(differ.step(lines: partial, now: 4.1).isEmpty)
-        XCTAssertFalse(differ.didResetOnLastStep, "空を挟んだので 4.1 秒の時点ではまだ 2 秒続いていない")
-        _ = differ.step(lines: partial, now: 6.1)
+        XCTAssertTrue(differ.step(lines: partial, now: 2).isEmpty)      // 計測開始
+        XCTAssertTrue(differ.step(lines: [], now: 2.5).isEmpty)          // 0.5 秒たまって停止
+        XCTAssertTrue(differ.step(lines: partial, now: 4.1).isEmpty)     // 再開（空の 1.6 秒は数えない）
+        XCTAssertFalse(differ.didResetOnLastStep)
+        XCTAssertTrue(differ.step(lines: partial, now: 5.5).isEmpty)     // 0.5 + 1.4 = 1.9 秒
+        XCTAssertFalse(differ.didResetOnLastStep)
+        _ = differ.step(lines: partial, now: 5.6)                        // 2.0 秒
         XCTAssertTrue(differ.didResetOnLastStep)
+    }
+
+    /// 空と縮みが 0.3 秒ごとに交互に続いても、縮みを観測した時間がたまって最後にはリセットする。
+    func testAlternatingEmptyAndShrinkEventuallyResets() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let next = [line("B", "b0"), line("B", "b1")]
+        var now = 2.0
+        var resetAt: Double?
+        for i in 0..<40 {
+            _ = differ.step(lines: i.isMultiple(of: 2) ? next : [], now: now)
+            if differ.didResetOnLastStep { resetAt = now; break }
+            now += 0.3
+        }
+        // 縮み→空の 0.3 秒ずつがたまるので、2 秒たまるのは開始から約 4 秒後。
+        XCTAssertNotNil(resetAt, "交互に続いてもいつかはリセットされる")
+        XCTAssertEqual(resetAt ?? 0, 6.2, accuracy: 0.01)
     }
 
     /// recentWindow を超えて古い行は訂正検知の対象から外れる（クラッシュはしない）。

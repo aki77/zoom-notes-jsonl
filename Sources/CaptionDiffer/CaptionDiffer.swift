@@ -71,7 +71,10 @@ public final class CaptionDiffer {
     /// 1回の縮みではリセットしない（リセットすると先頭から emit し直して行が重複する）。
     public static let defaultShrinkConfirmSeconds = 2.0
     private let shrinkConfirm: Double
-    private var shrinkSince: Double?
+    // 縮んだ状態を観測していた時間の積算と、直近に縮みを観測した時刻（計測を止めている間は nil）。
+    // 空のスナップショットの間は計測を止めるだけで、それまでの積算は捨てない。
+    private var shrinkElapsed = 0.0
+    private var shrinkMark: Double?
 
     public init(tailDebounceSeconds: Double = CaptionDiffer.defaultTailDebounceSeconds, recentWindow: Int = 4,
                 shrinkConfirmSeconds: Double = CaptionDiffer.defaultShrinkConfirmSeconds) {
@@ -86,26 +89,32 @@ public final class CaptionDiffer {
         didResetOnLastStep = false
         // 空スナップショットにはガードのみで意味のある末尾行が存在しない。以降の処理は
         // 末尾行の存在を前提にするため、取得自体をガードに統合して不変条件をコンパイラに保証させる。
-        // 空のスナップショット（AX エラー等で読めなかった）は縮みの観測に数えず、計測をやり直す。
+        // 空のスナップショット（AX エラー等で読めなかった）の間は縮みの計測を止める。
+        // 積算は捨てないので、空と縮みが交互に続いても、縮みを観測した時間はたまっていく。
         guard let tail = lines.last else {
-            shrinkSince = nil
+            if let mark = shrinkMark {
+                shrinkElapsed += now - mark
+                shrinkMark = nil
+            }
             return []
         }
 
         // スナップショットが縮んだ（会議切替・パネル再構築など）→ 縮んだ状態が続いたら
         // カウンタをリセットして取り直す。続いていない間は何も emit せずに待つ。
         if lines.count < emittedCount {
-            let since = shrinkSince ?? now
-            shrinkSince = since
-            if now - since < shrinkConfirm { return [] }
-            shrinkSince = nil
+            if let mark = shrinkMark { shrinkElapsed += now - mark }
+            shrinkMark = now
+            if shrinkElapsed < shrinkConfirm { return [] }
+            shrinkElapsed = 0
+            shrinkMark = nil
             emittedCount = 0
             lastTailText = ""
             lastTailChangeAt = now
             recentEmitted.removeAll()
             didResetOnLastStep = true
         } else {
-            shrinkSince = nil
+            shrinkElapsed = 0
+            shrinkMark = nil
         }
 
         // 末尾行の変化を追跡（デバウンス判定用）。
