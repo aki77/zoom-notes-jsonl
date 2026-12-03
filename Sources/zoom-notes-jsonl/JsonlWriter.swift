@@ -26,13 +26,13 @@ final class JsonlWriter {
         formatter.dateFormat = "yyyy-MM-dd'T'HHmmss"
         formatter.timeZone = TimeZone.current
         // ファイル名は秒単位なので、同じ秒にセッションを切り替えると名前が重なる。
-        // createFile は既存ファイルを空にするため、重なったら連番を付けて別名にする。
-        let base = formatter.string(from: now)
-        var fileURL = outputDir.appendingPathComponent("\(base)-transcript.jsonl")
-        var suffix = 2
+        // createFile は既存ファイルを空にするため、重なったら時刻を 1 秒ずつ進めて別名にする。
+        // 連番を付けるのではなく時刻を進めるのは、名前の形を保ち、名前順が作成順と一致するようにするため。
+        var stamp = now
+        var fileURL = outputDir.appendingPathComponent("\(formatter.string(from: stamp))-transcript.jsonl")
         while FileManager.default.fileExists(atPath: fileURL.path) {
-            fileURL = outputDir.appendingPathComponent("\(base)-\(suffix)-transcript.jsonl")
-            suffix += 1
+            stamp = stamp.addingTimeInterval(1)
+            fileURL = outputDir.appendingPathComponent("\(formatter.string(from: stamp))-transcript.jsonl")
         }
 
         guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {

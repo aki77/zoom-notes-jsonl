@@ -86,7 +86,11 @@ public final class CaptionDiffer {
         didResetOnLastStep = false
         // 空スナップショットにはガードのみで意味のある末尾行が存在しない。以降の処理は
         // 末尾行の存在を前提にするため、取得自体をガードに統合して不変条件をコンパイラに保証させる。
-        guard let tail = lines.last else { return [] }
+        // 空のスナップショット（AX エラー等で読めなかった）は縮みの観測に数えず、計測をやり直す。
+        guard let tail = lines.last else {
+            shrinkSince = nil
+            return []
+        }
 
         // スナップショットが縮んだ（会議切替・パネル再構築など）→ 縮んだ状態が続いたら
         // カウンタをリセットして取り直す。続いていない間は何も emit せずに待つ。

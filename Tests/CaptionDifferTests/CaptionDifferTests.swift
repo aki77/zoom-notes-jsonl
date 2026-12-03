@@ -155,6 +155,22 @@ final class CaptionDifferTests: XCTestCase {
         XCTAssertEqual(afterConfirm.map(\.text), ["b0"], "末尾以外は確定して emit される")
     }
 
+    /// 縮みの間に空のスナップショットが挟まると計測をやり直し、空の間は経過時間に数えない。
+    func testEmptySnapshotRestartsShrinkTimer() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let partial = Array(full.prefix(2))
+        XCTAssertTrue(differ.step(lines: partial, now: 2).isEmpty)
+        XCTAssertTrue(differ.step(lines: [], now: 2.5).isEmpty)
+        XCTAssertTrue(differ.step(lines: partial, now: 4.1).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep, "空を挟んだので 4.1 秒の時点ではまだ 2 秒続いていない")
+        _ = differ.step(lines: partial, now: 6.1)
+        XCTAssertTrue(differ.didResetOnLastStep)
+    }
+
     /// recentWindow を超えて古い行は訂正検知の対象から外れる（クラッシュはしない）。
     func testOldLinesBeyondRecentWindowAreNotTrackedForRevision() {
         let differ = CaptionDiffer(tailDebounceSeconds: 0.1, recentWindow: 2)
