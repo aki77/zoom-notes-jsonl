@@ -48,6 +48,31 @@ func setStatus(_ s: String) {
     SafeIO.logErr("status: \(s)\n")
 }
 
+// 自分用メモを最小化するとウィンドウは kAXWindows から消えるが、文字起こしコンテナの要素は
+// 有効なまま更新され続ける（実機で確認）。直近に掴んだコンテナを保持し、ウィンドウが無い間はそれを読む。
+var heldContentList: AXUIElement?
+var readingHeldList = false
+
+/// 今回読むべき文字起こしコンテナを返す。ウィンドウがあれば探し直し、無ければ保持中の要素を使う。
+func currentContentList() -> AXUIElement? {
+    if let window = ZoomNotesReader.findNotesWindow() {
+        // ウィンドウはあるのにコンテナが無い（文字起こし以外の表示など）場合は、従来どおり閉じた扱いにする。
+        heldContentList = ZoomNotesReader.findContentList(window)
+        readingHeldList = false
+        return heldContentList
+    }
+    guard let held = heldContentList, AX.isValid(held) else {
+        heldContentList = nil
+        readingHeldList = false
+        return nil
+    }
+    if !readingHeldList {
+        readingHeldList = true
+        SafeIO.logErr("ウィンドウが見つからないため、保持中のコンテナから読み取りを続けます\n")
+    }
+    return held
+}
+
 setStatus("waiting_panel")
 
 while true {
@@ -59,8 +84,7 @@ while true {
     }
 
     let tick = nowEpoch()
-    if let window = ZoomNotesReader.findNotesWindow(),
-       let contentList = ZoomNotesReader.findContentList(window) {
+    if let contentList = currentContentList() {
         if lastStatus != "active" {
             setStatus("active")
             writer.startSession()
