@@ -94,7 +94,7 @@ final class CaptionDifferTests: XCTestCase {
     /// スナップショットが縮む（会議切替・パネル再構築）と内部カウンタがリセットされ、
     /// クラッシュせず取り直しになる。
     func testShrinkingSnapshotResetsState() {
-        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4)
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 0)
         var now = 0.0
 
         for i in 1...5 {
@@ -107,14 +107,91 @@ final class CaptionDifferTests: XCTestCase {
 
         // 会議が切り替わり行数が減る。
         now += 1.0
+        XCTAssertFalse(differ.didResetOnLastStep)
         let afterShrink = differ.step(lines: [line("B", "new session")], now: now)
         XCTAssertTrue(afterShrink.isEmpty, "新しい末尾行はまだ確定しない")
+        XCTAssertTrue(differ.didResetOnLastStep, "縮みを検知したことを呼び出し側に伝える")
 
         now += 1.0
         let confirmedAfterShrink = differ.step(lines: [line("B", "new session")], now: now)
         XCTAssertEqual(confirmedAfterShrink.count, 1)
+        XCTAssertFalse(differ.didResetOnLastStep, "リセットは検知したステップだけで立つ")
         // seq はセッションを通じた連番であり、行インデックスのリセットとは独立して増加し続ける。
         XCTAssertEqual(confirmedAfterShrink.first?.text, "new session")
+    }
+
+    /// 一時的に行が欠けて読めても（最小化から戻した直後など）リセットせず、行が戻れば重複なく続く。
+    func testTransientShrinkDoesNotResetOrDuplicate() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        XCTAssertEqual(differ.step(lines: full, now: 0).count, 4)
+        XCTAssertEqual(differ.step(lines: full, now: 1).map(\.text), ["line4"])
+
+        // 1.5 秒だけ2行しか読めない。
+        XCTAssertTrue(differ.step(lines: Array(full.prefix(2)), now: 2).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+        XCTAssertTrue(differ.step(lines: Array(full.prefix(2)), now: 3.5).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+
+        // 行が戻り、新しい行が1つ増える。既出行は再 emit されない。
+        let grown = full + [line("A", "line5")]
+        XCTAssertTrue(differ.step(lines: grown, now: 4).isEmpty)
+        XCTAssertEqual(differ.step(lines: grown, now: 5).map(\.text), ["line5"])
+        XCTAssertFalse(differ.didResetOnLastStep)
+    }
+
+    /// 縮んだ状態が shrinkConfirmSeconds 続いたら、別の会議としてリセットする。
+    func testPersistentShrinkResetsAfterConfirmSeconds() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let next = [line("B", "b0"), line("B", "b1")]
+        XCTAssertTrue(differ.step(lines: next, now: 2).isEmpty)
+        XCTAssertFalse(differ.didResetOnLastStep)
+        let afterConfirm = differ.step(lines: next, now: 4)
+        XCTAssertTrue(differ.didResetOnLastStep)
+        XCTAssertEqual(afterConfirm.map(\.text), ["b0"], "末尾以外は確定して emit される")
+    }
+
+    /// 縮みの間に空のスナップショットが挟まると計測を止め、空の間は経過時間に数えない。
+    /// それまでの積算は捨てないので、再び縮みを観測した時間と合わせて 2 秒でリセットする。
+    func testEmptySnapshotPausesShrinkTimer() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let partial = Array(full.prefix(2))
+        XCTAssertTrue(differ.step(lines: partial, now: 2).isEmpty)      // 計測開始
+        XCTAssertTrue(differ.step(lines: [], now: 2.5).isEmpty)          // 0.5 秒たまって停止
+        XCTAssertTrue(differ.step(lines: partial, now: 4.1).isEmpty)     // 再開（空の 1.6 秒は数えない）
+        XCTAssertFalse(differ.didResetOnLastStep)
+        XCTAssertTrue(differ.step(lines: partial, now: 5.5).isEmpty)     // 0.5 + 1.4 = 1.9 秒
+        XCTAssertFalse(differ.didResetOnLastStep)
+        _ = differ.step(lines: partial, now: 5.6)                        // 2.0 秒
+        XCTAssertTrue(differ.didResetOnLastStep)
+    }
+
+    /// 空と縮みが 0.3 秒ごとに交互に続いても、縮みを観測した時間がたまって最後にはリセットする。
+    func testAlternatingEmptyAndShrinkEventuallyResets() {
+        let differ = CaptionDiffer(tailDebounceSeconds: 0.6, recentWindow: 4, shrinkConfirmSeconds: 2.0)
+        let full = (0..<5).map { line("A", "line\($0)") }
+        _ = differ.step(lines: full, now: 0)
+        _ = differ.step(lines: full, now: 1)
+
+        let next = [line("B", "b0"), line("B", "b1")]
+        var now = 2.0
+        var resetAt: Double?
+        for i in 0..<40 {
+            _ = differ.step(lines: i.isMultiple(of: 2) ? next : [], now: now)
+            if differ.didResetOnLastStep { resetAt = now; break }
+            now += 0.3
+        }
+        // 縮み→空の 0.3 秒ずつがたまるので、2 秒たまるのは開始から約 4 秒後。
+        XCTAssertNotNil(resetAt, "交互に続いてもいつかはリセットされる")
+        XCTAssertEqual(resetAt ?? 0, 6.2, accuracy: 0.01)
     }
 
     /// recentWindow を超えて古い行は訂正検知の対象から外れる（クラッシュはしない）。

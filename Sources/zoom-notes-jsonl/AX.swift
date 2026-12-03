@@ -16,6 +16,12 @@ enum AX {
         return err == .success ? value : nil
     }
 
+    /// 要素がまだ有効か。ウィンドウの破棄やプロセス終了で無効になった要素は false を返す。
+    static func isValid(_ el: AXUIElement) -> Bool {
+        var value: AnyObject?
+        return AXUIElementCopyAttributeValue(el, kAXRoleAttribute as CFString, &value) == .success
+    }
+
     static func string(_ el: AXUIElement, _ name: String) -> String? {
         guard let v = attr(el, name) else { return nil }
         if let s = v as? String { return s }

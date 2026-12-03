@@ -9,6 +9,9 @@ final class JsonlWriter {
     /// 現在オープン中のセッションファイルパス（未オープン時は nil）。crash.log 用。
     private(set) var currentPath: String?
 
+    /// 現在のセッションで追記した cue の数。空のセッションを切り替えないための判定に使う。
+    private(set) var cueCount = 0
+
     init(outputDir: URL) {
         self.outputDir = outputDir
     }
@@ -22,8 +25,15 @@ final class JsonlWriter {
         let formatter = DateFormatter()
         formatter.dateFormat = "yyyy-MM-dd'T'HHmmss"
         formatter.timeZone = TimeZone.current
-        let name = "\(formatter.string(from: now))-transcript.jsonl"
-        let fileURL = outputDir.appendingPathComponent(name)
+        // ファイル名は秒単位なので、同じ秒にセッションを切り替えると名前が重なる。
+        // createFile は既存ファイルを空にするため、重なったら時刻を 1 秒ずつ進めて別名にする。
+        // 連番を付けるのではなく時刻を進めるのは、名前の形を保ち、名前順が作成順と一致するようにするため。
+        var stamp = now
+        var fileURL = outputDir.appendingPathComponent("\(formatter.string(from: stamp))-transcript.jsonl")
+        while FileManager.default.fileExists(atPath: fileURL.path) {
+            stamp = stamp.addingTimeInterval(1)
+            fileURL = outputDir.appendingPathComponent("\(formatter.string(from: stamp))-transcript.jsonl")
+        }
 
         guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
             SafeIO.logErr("ファイル作成に失敗しました: \(fileURL.path)\n")
@@ -35,6 +45,7 @@ final class JsonlWriter {
         }
         fileHandle = handle
         currentPath = fileURL.path
+        cueCount = 0
         SafeIO.logErr("セッション開始: \(fileURL.path)\n")
     }
 
@@ -55,7 +66,9 @@ final class JsonlWriter {
         guard let data = try? JSONSerialization.data(withJSONObject: obj, options: []),
               var line = String(data: data, encoding: .utf8) else { return }
         line += "\n"
-        if !SafeIO.write(handle, Data(line.utf8)) {
+        if SafeIO.write(handle, Data(line.utf8)) {
+            cueCount += 1
+        } else {
             // ディスクフル / FD クローズ等で追記に失敗。無限に失敗ログを出さないよう停止する。
             teardown(log: "追記失敗（ディスクフル/FDクローズの可能性）: seq=\(cue.seq)\n")
         }

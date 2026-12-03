@@ -55,6 +55,10 @@ public final class CaptionDiffer {
     private var lastTailChangeAt = 0.0      // 末尾行が最後に変化した時刻
     private let debounce: Double
 
+    /// 直前の `step` でスナップショットの縮み（会議切替など）を検知して状態をリセットしたか。
+    /// 呼び出し側はこれを見て出力セッションを切り替える。
+    public private(set) var didResetOnLastStep = false
+
     // 末尾近傍 N 行のみを追跡（emit 順＝行インデックス順、古い行から捨てる）。
     private var recentEmitted: [EmittedRecord] = []
     private let recentWindow: Int
@@ -62,25 +66,55 @@ public final class CaptionDiffer {
     /// 0.6 秒では Zoom が書き込み途中の行まで確定して訂正行が多発したため、実会議の記録で試算して決めた値。
     public static let defaultTailDebounceSeconds = 1.5
 
-    public init(tailDebounceSeconds: Double = CaptionDiffer.defaultTailDebounceSeconds, recentWindow: Int = 4) {
+    /// 行数が確定済みより少ない状態がこの秒数続いたら、別の会議に入れ替わったとみなしてリセットする。
+    /// 最小化から戻した直後などは要素ツリーの再構築が途中で、一時的に行が欠けて読めることがあるため、
+    /// 1回の縮みではリセットしない（リセットすると先頭から emit し直して行が重複する）。
+    public static let defaultShrinkConfirmSeconds = 2.0
+    private let shrinkConfirm: Double
+    // 縮んだ状態を観測していた時間の積算と、直近に縮みを観測した時刻（計測を止めている間は nil）。
+    // 空のスナップショットの間は計測を止めるだけで、それまでの積算は捨てない。
+    private var shrinkElapsed = 0.0
+    private var shrinkMark: Double?
+
+    public init(tailDebounceSeconds: Double = CaptionDiffer.defaultTailDebounceSeconds, recentWindow: Int = 4,
+                shrinkConfirmSeconds: Double = CaptionDiffer.defaultShrinkConfirmSeconds) {
         self.debounce = tailDebounceSeconds
         self.recentWindow = recentWindow
+        self.shrinkConfirm = shrinkConfirmSeconds
     }
 
     /// 現在のスナップショットを与え、新たに確定した cue を返す。
     /// - Parameter now: 現在の epoch 秒（呼び出し側が渡す）。
     public func step(lines: [CaptionLine], now: Double) -> [Cue] {
+        didResetOnLastStep = false
         // 空スナップショットにはガードのみで意味のある末尾行が存在しない。以降の処理は
         // 末尾行の存在を前提にするため、取得自体をガードに統合して不変条件をコンパイラに保証させる。
-        guard let tail = lines.last else { return [] }
+        // 空のスナップショット（AX エラー等で読めなかった）の間は縮みの計測を止める。
+        // 積算は捨てないので、空と縮みが交互に続いても、縮みを観測した時間はたまっていく。
+        guard let tail = lines.last else {
+            if let mark = shrinkMark {
+                shrinkElapsed += now - mark
+                shrinkMark = nil
+            }
+            return []
+        }
 
-        // スナップショットが縮んだ（会議切替・パネル再構築など）→ カウンタをリセットして取り直す。
-        // 追記のみのパネルでは通常起きないが、防御的に扱う。
+        // スナップショットが縮んだ（会議切替・パネル再構築など）→ 縮んだ状態が続いたら
+        // カウンタをリセットして取り直す。続いていない間は何も emit せずに待つ。
         if lines.count < emittedCount {
+            if let mark = shrinkMark { shrinkElapsed += now - mark }
+            shrinkMark = now
+            if shrinkElapsed < shrinkConfirm { return [] }
+            shrinkElapsed = 0
+            shrinkMark = nil
             emittedCount = 0
             lastTailText = ""
             lastTailChangeAt = now
             recentEmitted.removeAll()
+            didResetOnLastStep = true
+        } else {
+            shrinkElapsed = 0
+            shrinkMark = nil
         }
 
         // 末尾行の変化を追跡（デバウンス判定用）。
