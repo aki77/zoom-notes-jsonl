@@ -8,6 +8,7 @@
 
 import AppKit
 import ApplicationServices
+import AutoOpen
 import CaptionDiffer
 import Foundation
 
@@ -41,6 +42,9 @@ let activePollInterval = 0.3
 let idlePollInterval = 2.0
 let differ = CaptionDiffer(tailDebounceSeconds: Config.resolveTailDebounceSeconds())
 var lastStatus = ""
+// 会議の開始から一度も自分用メモを開いていないと記録できないため、閉じている間の小さな表示の
+// 「Expand My Notes」を押して開く（ZOOM_NOTES_AUTO_OPEN=1 のとき）。押し直しは60秒に1回まで。
+var autoOpen = AutoOpenPolicy(enabled: Config.resolveAutoOpen(), retryInterval: 60)
 
 func setStatus(_ s: String) {
     guard s != lastStatus else { return }
@@ -142,6 +146,11 @@ while true {
             writer.closeSession()
         } else {
             setStatus("waiting_panel")
+        }
+        if autoOpen.enabled, let button = ZoomNotesReader.findExpandButton(),
+           autoOpen.shouldPressExpand(now: tick, reading: false, expandButtonFound: true) {
+            let ok = ZoomNotesReader.press(button)
+            SafeIO.logErr("自分用メモが閉じているため開きます（Expand My Notes: \(ok ? "成功" : "失敗")）\n")
         }
     }
     Thread.sleep(forTimeInterval: lastStatus == "active" ? activePollInterval : idlePollInterval)

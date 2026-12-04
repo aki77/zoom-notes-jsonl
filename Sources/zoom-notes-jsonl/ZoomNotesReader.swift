@@ -9,6 +9,7 @@
 //          └ …
 import AppKit
 import ApplicationServices
+import AutoOpen
 import CaptionDiffer
 
 enum ZoomNotesReader {
@@ -28,6 +29,37 @@ enum ZoomNotesReader {
             }
         }
         return nil
+    }
+
+    /// 自分用メモを閉じている間の小さな表示（AXWindow subrole=AXSystemDialog、title 空）から
+    /// 「Expand My Notes」ボタンを探す。待機中は2秒ごとに呼ばれるので、大きなウィンドウ
+    /// （会議・Zoom Workplace）は辿らず、浅い階層だけを見る。
+    static func findExpandButton() -> AXUIElement? {
+        for pid in AX.allPids()
+        where AX.procPath(pid).lowercased().contains("zoom") {
+            let appEl = AXUIElementCreateApplication(pid)
+            for w in AX.windows(appEl)
+            where AX.string(w, kAXSubroleAttribute as String) == "AXSystemDialog" {
+                if let button = findButton(in: w, depth: 3, where: ExpandButton.matches) {
+                    return button
+                }
+            }
+        }
+        return nil
+    }
+
+    private static func findButton(in el: AXUIElement, depth: Int, where match: (String?) -> Bool) -> AXUIElement? {
+        if AX.role(el) == "AXButton", match(AX.string(el, kAXDescriptionAttribute as String)) { return el }
+        guard depth > 0 else { return nil }
+        for child in AX.children(el) {
+            if let found = findButton(in: child, depth: depth - 1, where: match) { return found }
+        }
+        return nil
+    }
+
+    /// ボタンを押す。成功したら true。
+    static func press(_ el: AXUIElement) -> Bool {
+        AXUIElementPerformAction(el, kAXPressAction as CFString) == .success
     }
 
     /// ウィンドウ配下から文字起こしコンテナ（AXContentList desc="文字起こし"）を DFS で探す。
