@@ -23,6 +23,7 @@ usage() {
 usage:
   $0 install [OUTPUT_DIR]   (OUTPUT_DIR 省略時は環境変数 ZOOM_NOTES_OUTPUT_DIR を使う)
                             (確定待ち秒数は環境変数 ZOOM_NOTES_TAIL_DEBOUNCE_SECONDS で指定。省略時は既定値)
+                            (ZOOM_NOTES_AUTO_OPEN=1 で、閉じている自分用メモを自動で開く。省略時は開かない)
   $0 uninstall
   $0 status
 EOF
@@ -70,6 +71,7 @@ sign_binary() {
 write_plist() {
   local output_dir="$1"
   local tail_debounce="$2"
+  local auto_open="$3"
   local tmp_plist="$PLIST_PATH.tmp"
   rm -f "$tmp_plist"
   plutil -create xml1 "$tmp_plist"
@@ -80,6 +82,9 @@ write_plist() {
   plutil -insert EnvironmentVariables.ZOOM_NOTES_OUTPUT_DIR -string "$output_dir" "$tmp_plist"
   if [[ -n "$tail_debounce" ]]; then
     plutil -insert EnvironmentVariables.ZOOM_NOTES_TAIL_DEBOUNCE_SECONDS -string "$tail_debounce" "$tmp_plist"
+  fi
+  if [[ -n "$auto_open" ]]; then
+    plutil -insert EnvironmentVariables.ZOOM_NOTES_AUTO_OPEN -string "$auto_open" "$tmp_plist"
   fi
   plutil -insert RunAtLoad -bool true "$tmp_plist"
   # クラッシュハンドラは _exit(128+sig) で終わるため Crashed では拾えない。非0終了で再起動させる。
@@ -107,6 +112,11 @@ cmd_install() {
     echo "エラー: ZOOM_NOTES_TAIL_DEBOUNCE_SECONDS は正の数で指定してください: $tail_debounce" >&2
     exit 64
   fi
+  local auto_open="${ZOOM_NOTES_AUTO_OPEN:-}"
+  if [[ -n "$auto_open" && "$auto_open" != "0" && "$auto_open" != "1" ]]; then
+    echo "エラー: ZOOM_NOTES_AUTO_OPEN は 1 か 0 で指定してください: $auto_open" >&2
+    exit 64
+  fi
   mkdir -p "$output_dir"
   output_dir="$(cd "$output_dir" && pwd -P)"
 
@@ -125,7 +135,7 @@ cmd_install() {
   unload_if_loaded
   mv -f "$BINARY_PATH.tmp" "$BINARY_PATH"
 
-  write_plist "$output_dir" "$tail_debounce"
+  write_plist "$output_dir" "$tail_debounce" "$auto_open"
   launchctl bootstrap "$DOMAIN" "$PLIST_PATH"
 
   cat <<EOF
@@ -133,6 +143,7 @@ cmd_install() {
   バイナリ: $BINARY_PATH
   出力先:   $output_dir
   確定待ち: ${tail_debounce:-既定値}${tail_debounce:+秒}
+  自動オープン: $([[ "$auto_open" == 1 ]] && echo 有効 || echo 無効)
   署名:     ${signing_identity:-ad-hoc}
   ログ:     $LOG_PATH
 

@@ -11,6 +11,11 @@ let package = Package(
             name: "CaptionDiffer",
             path: "Sources/CaptionDiffer"
         ),
+        // 自分用メモを自動で開く判定（AX/AppKit 非依存・テスト用に切り出し）。
+        .target(
+            name: "AutoOpen",
+            path: "Sources/AutoOpen"
+        ),
         // 調査用ツール: Zoom の AX ツリーをダンプする（kuroko の ax-dump を流用）。
         .executableTarget(
             name: "ax-dump",
@@ -19,13 +24,18 @@ let package = Package(
         // 本体: Zoom「自分用メモ」文字起こしを AX で監視し cue を JSONL ファイルへ出力する。
         .executableTarget(
             name: "zoom-notes-jsonl",
-            dependencies: ["CaptionDiffer"],
+            dependencies: ["CaptionDiffer", "AutoOpen"],
             path: "Sources/zoom-notes-jsonl"
         ),
         .testTarget(
             name: "CaptionDifferTests",
             dependencies: ["CaptionDiffer"],
             path: "Tests/CaptionDifferTests"
+        ),
+        .testTarget(
+            name: "AutoOpenTests",
+            dependencies: ["AutoOpen"],
+            path: "Tests/AutoOpenTests"
         ),
     ]
 )
