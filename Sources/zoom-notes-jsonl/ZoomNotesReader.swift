@@ -10,6 +10,7 @@
 import AppKit
 import ApplicationServices
 import CaptionDiffer
+import SessionNaming
 
 enum ZoomNotesReader {
     /// 実行パスに "zoom" を含む全プロセスから「自分用メモ」ウィンドウを探す。
@@ -40,6 +41,20 @@ enum ZoomNotesReader {
         }
         for child in AX.children(el) {
             if let found = findContentList(child) { return found }
+        }
+        return nil
+    }
+
+    /// ウィンドウ配下からメモ名を探す。メモ名はオプションボタン
+    /// （AXPopUpButton title="<メモ名> のその他のオプション"）の title から取り出す。
+    /// 名前の編集中などでボタンが見つからない場合は nil。
+    static func findNoteTitle(_ el: AXUIElement) -> String? {
+        if AX.role(el) == "AXPopUpButton", let t = AX.title(el),
+           let name = NoteTitle.extract(fromOptionsButtonTitle: t) {
+            return name
+        }
+        for child in AX.children(el) {
+            if let found = findNoteTitle(child) { return found }
         }
         return nil
     }

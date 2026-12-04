@@ -1,10 +1,13 @@
 // セッション単位（自分用メモパネルの検出〜closed）で1ファイルへ cue を JSONL 追記するライタ。
 import CaptionDiffer
 import Foundation
+import SessionNaming
 
 final class JsonlWriter {
     private let outputDir: URL
     private var fileHandle: FileHandle?
+    private var sessionStart: Date?
+    private var currentTitle: String?
 
     /// 現在オープン中のセッションファイルパス（未オープン時は nil）。crash.log 用。
     private(set) var currentPath: String?
@@ -15,14 +18,11 @@ final class JsonlWriter {
 
     var isSessionOpen: Bool { fileHandle != nil }
 
-    /// 新規セッションファイルを作成してオープンする。ファイル名はセッション開始時刻ベース。
-    func startSession(now: Date = Date()) {
+    /// 新規セッションファイルを作成してオープンする。ファイル名はセッション開始時刻とメモ名ベース。
+    func startSession(now: Date = Date(), title: String? = nil) {
         guard fileHandle == nil else { return }
 
-        let formatter = DateFormatter()
-        formatter.dateFormat = "yyyy-MM-dd'T'HHmmss"
-        formatter.timeZone = TimeZone.current
-        let name = "\(formatter.string(from: now))-transcript.jsonl"
+        let name = SessionFileName.make(start: now, title: title)
         let fileURL = outputDir.appendingPathComponent(name)
 
         guard FileManager.default.createFile(atPath: fileURL.path, contents: nil) else {
@@ -34,8 +34,35 @@ final class JsonlWriter {
             return
         }
         fileHandle = handle
+        sessionStart = now
+        currentTitle = title
         currentPath = fileURL.path
         SafeIO.logErr("セッション開始: \(fileURL.path)\n")
+    }
+
+    /// メモ名が変わっていればセッションファイルをリネームする。
+    /// オープン中の FD はリネーム後も同じファイルを指すので、追記はそのまま継続できる。
+    /// nil（名前の編集中などで取得できない）は直前の名前を維持する。
+    func updateTitle(_ title: String?) {
+        guard let title, title != currentTitle,
+              fileHandle != nil, let start = sessionStart, let oldPath = currentPath else { return }
+
+        let newURL = outputDir.appendingPathComponent(SessionFileName.make(start: start, title: title))
+        // 前回と同じファイル名に落ちる（サニタイズ後に一致する等）ならリネーム不要。
+        guard newURL.path != oldPath else {
+            currentTitle = title
+            return
+        }
+        do {
+            try FileManager.default.moveItem(atPath: oldPath, toPath: newURL.path)
+            currentTitle = title
+            currentPath = newURL.path
+            SafeIO.logErr("メモ名変更に伴いリネーム: \(newURL.path)\n")
+        } catch {
+            // 同名ファイルが既にある等。ログが毎ポーリング出続けないよう、この名前は処理済みにする。
+            currentTitle = title
+            SafeIO.logErr("リネームに失敗しました（\(newURL.path)）: \(error.localizedDescription)\n")
+        }
     }
 
     /// cue を1行 JSON として追記する。セッション未オープンなら何もしない。
@@ -71,6 +98,8 @@ final class JsonlWriter {
         guard let handle = fileHandle else { return }
         handle.closeFile()
         fileHandle = nil
+        sessionStart = nil
+        currentTitle = nil
         currentPath = nil
         SafeIO.logErr(log)
     }
