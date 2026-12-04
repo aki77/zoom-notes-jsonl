@@ -149,7 +149,7 @@ cmd_uninstall() {
   rm -rf "$INSTALL_DIR"
   cat <<EOF
 登録を解除しました: $LABEL
-ログ（$LOG_DIR）と出力済みの JSONL は残しています。
+ログ（${LOG_DIR}）と出力済みの JSONL は残しています。
 アクセシビリティの許可リストに残った zoom-notes-jsonl は、必要ならシステム設定から削除してください。
 EOF
 }
@@ -162,7 +162,7 @@ cmd_status() {
   # launchctl print の書式が変わって0件になっても、ログ表示まで到達させる。
   launchctl print "$DOMAIN/$LABEL" | grep -E '^\s*(state|pid|last exit code|runs) =' || true
   if [[ -f "$LOG_PATH" ]]; then
-    echo "--- $LOG_PATH（末尾10行）---"
+    echo "--- ${LOG_PATH}（末尾10行）---"
     tail -n 10 "$LOG_PATH"
   fi
 }
